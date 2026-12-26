@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strategy · Loan Decision Engine</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="stage Approve" id="stage">
+  <nav><b>Loan Decision Engine</b><a href="./">Decide</a><a href="batch.html">Batch</a><a href="strategy.html" aria-current="page">Strategy</a><a href="model.html">Model report</a></nav>
+  <div class="hero">
+    <div aria-live="polite"><div class="big long" id="big">$0.00</div><div class="clip"><h1 id="title">profit on every $100 people ask for.</h1></div><p class="say" id="say"></p></div>
+    <div><div class="crowd" id="crowd" aria-hidden="true"></div><p class="cap" id="cap"></p></div>
+  </div>
+</header>
+<main class="board">
+  <div class="sheet">
+    <div class="head"><div><h2>Change the rules of the business</h2><p class="dim" id="intro"></p></div><button id="best">Use the break-even point</button></div>
+    <div class="ctl c3">
+      <label><span>Earned on a repaid $100 loan <output></output></span><input type="range" id="earn" min="4" max="25" value="12"></label>
+      <label><span>Lost on a failed $100 loan <output></output></span><input type="range" id="lose" min="30" max="90" value="60"></label>
+      <label><span>Approve when risk is below <output></output></span><input type="range" id="cut" min="4" max="45" step="0.1"></label>
+    </div>
+    <div class="stats" id="stats" style="margin-top:34px"></div>
+  </div>
+  <div class="sheet"><h2>Too strict loses customers, too loose loses money</h2><p class="dim">Profit per $100 requested at every possible cutoff.</p>
+    <div class="chart" id="chart"></div>
+    <details><summary>See the numbers</summary><div class="scroll"><table style="max-width:560px"><thead><tr><th class="r">Cutoff</th><th class="r">Approved</th><th class="r">Of those, failed</th><th class="r">Profit per $100</th></tr></thead><tbody id="table"></tbody></table></div></details></div>
+</main>
+<script src="common.js"></script>
+<script>
+let r, follow = true, W = 1000, glide = 0;
+const people = crowd($("crowd")), H = 330, L = 56, R = 16, T = 26, B = 44, pct = (a, b) => b ? (100 * a / b).toFixed(1) + "%" : "–", add = a => a.reduce((x, y) => x + y, 0);
+const svg = (n, a, t) => { const e = document.createElementNS("http://www.w3.org/2000/svg", n); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; };
+
+function draw() {
+  const earn = +$("earn").value, lose = +$("lose").value, even = earn / (earn + lose), cut = follow ? even : $("cut").value / 100;
+  if (follow) $("cut").value = 100 * even;
+  const total = r.test_loans, m = modelAt(r, cut), gain = profit(m.good, m.bad, total, earn, lose), s = scoreRule(r, earn, lose), rule = profit(s.good, s.bad, total, earn, lose), all = profit(add(r.good), add(r.bad), total, earn, lose);
+  for (const [id, v] of [["earn", "$" + earn], ["lose", "$" + lose], ["cut", (100 * cut).toFixed(1) + "%"]]) { $(id).parentElement.querySelector("output").textContent = v; fill($(id)); }
+  $("best").disabled = follow; $("stage").className = "stage " + (gain >= 0 ? "Approve" : "Decline"); roll($("big"), gain, v => usd(Math.abs(v), 2));
+  headline(gain >= 0 ? "profit on every $100 people ask for." : "lost on every $100 people ask for.");
+  $("say").textContent = `A simple credit score rule would make ${usd(rule, 2)}. Approving everyone would make ${usd(all, 2)}.`;
+  const good = Math.round(100 * m.good / total), bad = Math.round(100 * m.bad / total); people(i => i < good ? "" : i < good + bad ? "bad" : "off");
+  $("cap").textContent = `Out of 100 applicants, ${good} get a loan and repay it, ${bad} get one and don’t (dark), and ${100 - good - bad} are refused.`;
+  $("stats").replaceChildren(stat(pct(m.good + m.bad, total), "of applicants approved"), stat(pct(m.bad, m.good + m.bad), "of approved loans fail"), stat(pct(m.good, add(r.good)), "of good borrowers get a loan"), stat(signed(gain - rule, 2), "against the credit score rule"));
+  chart(earn, lose, total, cut, gain, rule);
+}
+function chart(earn, lose, total, cut, gain, rule) {
+  W = Math.max(300, $("chart").clientWidth);
+  const pts = []; let g = 0, b = 0;
+  for (let i = 0; i < 600; i++) { g += r.good[i]; b += r.bad[i]; if ((i + 1) % 6 === 0) pts.push([(i + 1) / 1200, profit(g, b, total, earn, lose), g + b, b]); }
+  const lo = Math.min(0, rule, ...pts.map(p => p[1])), hi = Math.max(.1, rule, ...pts.map(p => p[1])) * 1.1, step = [.25, .5, 1, 2, 5, 10].find(v => (hi - lo) / v <= 6) || 20;
+  const x = v => L + (W - L - R) * v / .5, y = v => T + (H - T - B) * (hi - v) / (hi - lo), root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Line chart of profit at each approval cutoff" });
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) root.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: Math.abs(v) < 1e-9 ? "#8b958f" : "#eceee9" }), svg("text", { x: L - 10, y: y(v) + 4, "text-anchor": "end" }, usd(v, step < 1 ? 2 : 0)));
+  for (let v = 0; v <= 50; v += 10) root.append(svg("text", { x: x(v / 100), y: H - 20, "text-anchor": v === 50 ? "end" : "middle" }, v + "%"));
+  root.append(svg("text", { x: (L + W - R) / 2, y: H - 2, "text-anchor": "middle" }, "Approve when risk is below"));
+  root.append(svg("line", { x1: L, x2: W - R, y1: y(rule), y2: y(rule), stroke: "#59645e", "stroke-width": 1.5, "stroke-dasharray": "6 4" }), svg("text", { x: W - R, y: y(rule) - 8, "text-anchor": "end" }, `Credit score rule ${usd(rule, 2)}`));
+  root.append(svg("path", { d: "M" + pts.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("L"), fill: "none", stroke: "#17694a", "stroke-width": 2.5, "stroke-linejoin": "round" }));
+  const left = x(cut) > W * .5; root.append(svg("circle", { cx: x(cut), cy: y(gain), r: 8, fill: "#17694a", stroke: "#fff", "stroke-width": 3 }), svg("text", { x: x(cut), y: y(gain) - 16, class: "t", "text-anchor": x(cut) < L + 60 ? "start" : left ? "start" : "end" }, usd(gain, 2)));
+  const hair = svg("line", { y1: T, y2: H - B, stroke: "#8b958f", visibility: "hidden" }), tip = el("div", "", "tip"); tip.hidden = true; root.append(hair);
+  root.onpointermove = e => { const box = root.getBoundingClientRect(), v = ((e.clientX - box.left) / box.width * W - L) / (W - L - R) * .5, p = pts[Math.max(0, Math.min(99, Math.round(v * 200) - 1))];
+    hair.setAttribute("x1", x(p[0])); hair.setAttribute("x2", x(p[0])); hair.setAttribute("visibility", "visible"); tip.hidden = false; tip.textContent = `Below ${(100 * p[0]).toFixed(1)}%: ${usd(p[1], 2)}, ${pct(p[2], total)} approved`;
+    const half = tip.offsetWidth / 2 / box.width * 100; tip.style.left = Math.max(half, Math.min(100 - half, 100 * x(p[0]) / W)) + "%"; tip.style.top = Math.max(18, 100 * y(p[1]) / H) + "%"; };
+  root.onpointerleave = () => { hair.setAttribute("visibility", "hidden"); tip.hidden = true; };
+  $("chart").replaceChildren(root, tip);
+  $("table").replaceChildren(...pts.filter((_, i) => i % 10 === 9).map(p => { const tr = el("tr"); tr.append(el("td", (100 * p[0]).toFixed(0) + "%", "r"), el("td", pct(p[2], total), "r"), el("td", pct(p[3], p[2]), "r"), el("td", usd(p[1], 2), "r")); return tr; }));
+}
+$("earn").oninput = $("lose").oninput = () => { cancelAnimationFrame(glide); draw(); };
+$("cut").oninput = () => { cancelAnimationFrame(glide); follow = false; draw(); };
+$("best").onclick = () => { const from = +$("cut").value, goal = 100 * $("earn").value / (+$("earn").value + +$("lose").value), start = performance.now();
+  (function step(t) { const q = calm ? 1 : Math.min(1, Math.max(0, (t - start) / 700)); if (q === 1) { follow = true; return draw(); } $("cut").value = from + (goal - from) * (1 - (1 - q) ** 3); draw(); glide = requestAnimationFrame(step); })(start); };
+addEventListener("resize", () => r && draw());
+fetch("report.json").then(x => x.json()).then(d => { r = d; $("intro").textContent = `Recalculated on ${d.test_loans.toLocaleString("en-US")} real loans from 2015.`; draw(); }).catch(() => $("say").textContent = "The results could not be loaded. Reload the page.");
+</script>
+</body>
+</html>

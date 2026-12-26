@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batch · Loan Decision Engine</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="stage">
+  <nav><b>Loan Decision Engine</b><a href="./">Decide</a><a href="batch.html" aria-current="page">Batch</a><a href="strategy.html">Strategy</a><a href="model.html">Model report</a></nav>
+  <div class="hero">
+    <div aria-live="polite"><div class="big" id="big" hidden></div><div class="clip"><h1 id="title">Decide on a whole file at once.</h1></div>
+      <p class="say" id="say">Upload a CSV with one applicant per row, up to 5,000 at a time. Files are not stored.</p>
+      <div class="tools"><button class="main" id="try">Try 500 real applicants</button><button id="choose">Upload a CSV</button><a class="button" href="sample.csv" download>Get the sample file</a><input type="file" id="file" accept=".csv,text/csv" hidden></div>
+      <p class="error" id="error" role="alert" hidden></p></div>
+    <div><div class="crowd idle" id="crowd" aria-hidden="true"></div><p class="cap" id="cap" hidden></p></div>
+  </div>
+</header>
+<main class="board">
+  <div class="sheet" id="start"><h2>What the file needs</h2><p class="dim">Seven columns, in any order. Only job_years can be left blank.</p>
+    <div class="scroll" style="margin-top:14px"><table><thead><tr><th>credit_score</th><th>income</th><th>loan_amount</th><th>dti</th><th>job_years</th><th>purpose</th><th>home</th></tr></thead><tbody><tr><td>700</td><td>65000</td><td>12000</td><td>18</td><td>4</td><td>car</td><td>RENT</td></tr></tbody></table></div></div>
+  <div class="sheet out" hidden><div class="stats" id="stats"></div></div>
+  <div class="sheet out" hidden>
+    <div class="head"><h2>Every decision</h2><div class="pick" id="pick" style="--n:4"><i></i><button>All</button><button>Approve</button><button>Manual review</button><button>Decline</button></div><button id="save">Download results</button></div>
+    <div class="scroll"><table><thead><tr><th class="r">File row</th><th>Decision</th><th class="r">Risk</th><th class="r">Loan</th><th class="r">Expected profit</th><th>Main reason</th></tr></thead><tbody id="body"></tbody></table></div>
+    <p class="dim note" id="more"></p>
+    <details id="skipped" hidden><summary></summary><ul style="margin-top:8px"></ul></details>
+  </div>
+</main>
+<script src="common.js"></script>
+<script>
+const names = ["Approve", "Manual review", "Decline"], people = crowd($("crowd")), tabs = [...document.querySelectorAll("#pick button")];
+let results = [], filter = 0;
+
+function fail(text) { $("error").textContent = text; $("error").hidden = false; }
+async function send(text) {
+  $("error").hidden = true; $("try").disabled = true;
+  try {
+    const res = await fetch("batch", { method: "POST", headers: { "Content-Type": "text/csv" }, body: text }), data = await res.json();
+    if (!res.ok) return fail(typeof data.detail === "string" ? data.detail : "The file could not be read.");
+    if (!data.results.length) return fail(`No row could be used. Row ${data.errors[0].row}, ${data.errors[0].problem}`);
+    draw(data);
+  } catch { fail("The server did not respond. Wait a minute and try again."); }
+  finally { $("try").disabled = false; }
+}
+function draw({ results: rows, errors }) {
+  results = rows;
+  const n = rows.length, [yes, maybe, no] = names.map(d => rows.filter(r => r.decision === d)), sum = (list, key) => list.reduce((t, r) => t + r[key], 0);
+  $("big").hidden = false; roll($("big"), yes.length, v => Math.round(v).toLocaleString("en-US")); headline(`of ${n.toLocaleString("en-US")} approved.`);
+  $("say").textContent = `${maybe.length.toLocaleString("en-US")} need a person to check. ${no.length.toLocaleString("en-US")} are declined.`;
+  const a = 100 * yes.length / n, b = a + 100 * maybe.length / n;
+  $("crowd").classList.remove("idle"); people(i => i + .5 < a ? "yes" : i + .5 < b ? "maybe" : "off");
+  $("cap").replaceChildren(...[["Approve", "#6fd3a5", yes], ["Manual review", "#f0b63f", maybe], ["Decline", "rgb(255 255 255/.4)", no]].map(([t, c, list]) => { const i = el("i", `${t} ${Math.round(100 * list.length / n)}%`); i.style.setProperty("--c", c); return i; })); $("cap").hidden = false;
+  $("stats").replaceChildren(stat(usd(sum(yes, "loan_amount")), "lent if every approval goes out"), stat(signed(sum(yes, "expected_profit")), "expected profit on approvals"), stat(yes.length ? (sum(yes, "chance") / yes.length).toFixed(1) + "%" : "–", "average risk of an approval"), stat(signed(sum(rows, "expected_profit")), "expected if everyone were approved"));
+  $("skipped").hidden = !errors.length; $("skipped").querySelector("summary").textContent = `${errors.length} ${errors.length === 1 ? "row" : "rows"} skipped`;
+  $("skipped").querySelector("ul").replaceChildren(...errors.slice(0, 50).map(e => el("li", `Row ${e.row}: ${e.problem}`)));
+  $("start").hidden = true; document.querySelectorAll(".out").forEach(o => o.hidden = false); table(0);
+}
+function table(i) {
+  filter = i; document.querySelector("#pick i").style.transform = `translateX(${i * 100}%)`; tabs.forEach((b, j) => b.setAttribute("aria-pressed", i === j));
+  const list = i ? results.filter(r => r.decision === names[i - 1]) : results;
+  $("body").replaceChildren(...list.slice(0, 20).map(r => { const tr = el("tr"), d = el("td"); d.append(el("span", r.decision, "tag " + tone(r.decision)));
+    tr.append(el("td", r.row, "r"), d, el("td", r.chance.toFixed(1) + "%", "r"), el("td", usd(r.loan_amount), "r"), el("td", signed(r.expected_profit), "r"), el("td", `${r.reasons[0].factor} ${reason(r.reasons[0])}`)); return tr; }));
+  $("more").textContent = !list.length ? "No applicants here." : list.length > 20 ? `Showing 20 of ${list.length.toLocaleString("en-US")}. The download has every applicant.` : "";
+}
+tabs.forEach((b, i) => b.onclick = () => table(i));
+$("try").onclick = async () => { const r = await fetch("sample.csv").catch(() => null); r && r.ok ? send(await r.text()) : fail("The sample file could not be loaded."); };
+$("choose").onclick = () => $("file").click();
+$("file").onchange = async e => { const f = e.target.files[0]; if (!f) return; const big = f.size > 2e6, text = big ? "" : await f.text(); e.target.value = ""; big ? fail("The file is over 2 MB. Split it and try again.") : send(text); };
+$("save").onclick = () => {
+  const cols = ["row", "credit_score", "income", "loan_amount", "dti", "job_years", "purpose", "home", "decision", "chance", "expected_profit"];
+  const text = [[...cols, "reason_1", "reason_2", "reason_3"].join(","), ...results.map(r => [...cols.map(c => r[c] ?? ""), ...r.reasons.map(x => `${x.factor} ${reason(x)}`)].join(","))].join("\n");
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" })); a.download = "loan-decisions.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+</script>
+</body>
+</html>

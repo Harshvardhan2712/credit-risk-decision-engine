@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decide · Loan Decision Engine</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="stage Approve" id="stage">
+  <nav><b>Loan Decision Engine</b><a href="./" aria-current="page">Decide</a><a href="batch.html">Batch</a><a href="strategy.html">Strategy</a><a href="model.html">Model report</a></nav>
+  <div class="hero">
+    <div aria-live="polite"><div class="big"><span id="big">0</span><small>%</small></div><div class="clip"><h1 id="title">One moment.</h1></div><p class="say" id="say"></p></div>
+    <div><div class="crowd" id="crowd" aria-hidden="true"></div><p class="cap" id="cap"></p></div>
+  </div>
+</header>
+<main class="board"><div class="sheet split2">
+  <form id="form">
+    <div class="head"><h2>Borrower</h2><div class="pick" id="pick" style="--n:3"><i></i><button type="button">Safe</button><button type="button">Borderline</button><button type="button">Risky</button></div></div>
+    <div class="ctl">
+      <label><span>Credit score <output></output></span><input type="range" name="credit_score" min="660" max="850"></label>
+      <label><span>Yearly income <output></output></span><input type="range" name="income" min="10000" max="250000" step="1000"></label>
+      <label><span>Loan amount <output></output></span><input type="range" name="loan_amount" min="1000" max="40000" step="250"></label>
+      <label><span>Income going to debt <output></output></span><input type="range" name="dti" min="0" max="50"></label>
+    </div>
+    <div class="sel">
+      <label>Loan purpose<select name="purpose"><option value="debt_consolidation">Pay off other debts</option><option value="credit_card">Credit card</option><option value="home_improvement">Home improvement</option><option value="small_business">Small business</option><option value="major_purchase">Major purchase</option><option value="medical">Medical</option><option value="car">Car</option><option value="wedding">Wedding</option><option value="other">Other</option></select></label>
+      <label>Home<select name="home"><option value="RENT">Rents</option><option value="MORTGAGE">Mortgage</option><option value="OWN">Owns</option></select></label>
+      <label>Time in job<select name="job_years"><option value="">Not given</option><option value="0">Under 1 year</option><option value="2">2 years</option><option value="5">5 years</option><option value="10">10 years or more</option></select></label>
+    </div>
+  </form>
+  <div><div class="head"><h2>What pushed the risk most</h2></div><ul class="why" id="why"></ul><p class="dim note">Compared with an average borrower.</p></div>
+</div></main>
+<script src="common.js"></script>
+<script>
+const form = $("form"), show = { credit_score: v => v, income: usd, loan_amount: usd, dti: v => v + "%" };
+const samples = [
+  { credit_score: 780, income: 110000, loan_amount: 6000,  dti: 8,  purpose: "car", home: "MORTGAGE", job_years: "10" },
+  { credit_score: 700, income: 65000,  loan_amount: 11000, dti: 18, purpose: "debt_consolidation", home: "MORTGAGE", job_years: "5" },
+  { credit_score: 665, income: 34000,  loan_amount: 20000, dti: 32, purpose: "small_business", home: "RENT", job_years: "0" } ];
+const title = { Approve: "Approve this loan.", "Manual review": "Ask a person to check.", Decline: "Decline this loan." };
+// who fails: a fixed scattered order, so people change one by one
+const order = [...Array(100).keys()].sort((a, b) => (a * 61 + 17) % 101 - (b * 61 + 17) % 101), place = order.reduce((o, who, i) => (o[who] = i, o), []);
+const people = crowd($("crowd"));
+let timer, latest = 0, glide = 0;
+
+$("why").replaceChildren(...[0, 1, 2].map(() => { const li = el("li"), p = el("p", "\u00a0"), a = el("div", null, "axis"); p.append(el("span")); a.append(el("i")); li.append(p, a); return li; }));
+function labels() { for (const n in show) { const f = form[n]; f.parentElement.querySelector("output").textContent = show[n](Number(f.value)); fill(f); } }
+
+async function update() {
+  const turn = ++latest, data = Object.fromEntries(new FormData(form));
+  for (const n in show) data[n] = Number(data[n]);
+  data.job_years = data.job_years === "" ? null : Number(data.job_years);
+  try {
+    const res = await fetch("predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+    if (!res.ok) throw new Error(res.status);
+    const r = await res.json(), n = Math.round(r.chance);
+    if (turn !== latest) return;
+    $("stage").className = "stage " + tone(r.decision);
+    roll($("big"), n, v => Math.round(v)); headline(title[r.decision]);
+    const gain = Math.abs(r.expected_profit) < 10 ? "just about breaks even" : `${r.expected_profit < 0 ? "loses" : "earns"} ${usd(Math.abs(r.expected_profit))}`;
+    $("say").textContent = `On average, a ${usd(data.loan_amount)} loan like this ${gain}. Lending breaks even at 17%.`;
+    $("cap").textContent = `Out of 100 borrowers like this one, ${n} would not repay.`;
+    people(i => place[i] < n ? "off" : "");
+    r.reasons.forEach((x, i) => { const li = $("why").children[i], bar = li.querySelector("i"); li.querySelector("p").firstChild.data = x.factor; li.querySelector("span").textContent = reason(x);
+      bar.className = x.points < 0 ? "low" : ""; bar.style.transform = `scaleX(${Math.max(-1, Math.min(1, x.points / 20))})`; });
+  } catch {
+    if (turn !== latest) return;
+    $("stage").className = "stage"; headline("No answer yet."); $("say").textContent = "The server did not respond. Wait a minute, then move any slider."; $("cap").textContent = "";
+  }
+}
+const knob = document.querySelector("#pick i"), buttons = [...document.querySelectorAll("#pick button")];
+function mark(i) { knob.style.opacity = i < 0 ? 0 : 1; if (i >= 0) knob.style.transform = `translateX(${i * 100}%)`; buttons.forEach((b, j) => b.setAttribute("aria-pressed", i === j)); }
+function pick(i) {
+  mark(i); cancelAnimationFrame(glide); clearTimeout(timer);
+  const s = samples[i], from = {}, start = performance.now(); let asked = 0;
+  for (const n in show) from[n] = Number(form[n].value);
+  for (const n of ["purpose", "home", "job_years"]) form[n].value = s[n];
+  (function step(t) {
+    const q = calm ? 1 : Math.min(1, Math.max(0, (t - start) / 700)), ease = 1 - (1 - q) ** 3;
+    for (const n in show) form[n].value = from[n] + (s[n] - from[n]) * ease;
+    labels(); if (q === 1 || t - asked > 140) { asked = t; update(); }
+    if (q < 1) glide = requestAnimationFrame(step);
+  })(start);
+}
+buttons.forEach((b, i) => b.onclick = () => pick(i));
+form.addEventListener("input", () => { cancelAnimationFrame(glide); mark(-1); labels(); if (!timer) timer = setTimeout(() => { timer = 0; update(); }, 90); });
+form.addEventListener("submit", e => e.preventDefault());
+for (const [n, v] of Object.entries(samples[0])) form[n].value = v;
+mark(0); labels(); update();
+fetch("report.json").then(x => x.json()).then(r => { samples[1].credit_score = r.borderline_score; }).catch(() => {});
+</script>
+</body>
+</html>

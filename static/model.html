@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model report · Loan Decision Engine</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="stage">
+  <nav><b>Loan Decision Engine</b><a href="./">Decide</a><a href="batch.html">Batch</a><a href="strategy.html">Strategy</a><a href="model.html" aria-current="page">Model report</a></nav>
+  <div class="hero">
+    <div><div class="big"><span id="big">0</span><small>%</small></div><div class="clip"><h1 id="title">more profit than a credit score rule.</h1></div><p class="say" id="say"></p></div>
+    <div><ul class="rows" id="money"></ul><p class="cap">Profit per $100 requested, if a repaid loan earns $12 and a failed one loses $60.</p></div>
+  </div>
+</header>
+<main class="board">
+  <div class="pair">
+    <div class="sheet"><h2>The simple model was enough</h2><p class="dim">AUC: how often a failed loan is ranked riskier than a repaid one. A coin toss scores 0.5.</p><ul class="rows" id="auc"></ul><p class="note">LightGBM added nothing, so the site runs logistic regression, which is easier to explain.</p></div>
+    <div class="sheet"><h2>Fewer loans fail</h2><p class="dim">Share of approved loans that failed, with the same number of approvals.</p><ul class="rows" id="same"></ul><p class="note" id="sameline"></p></div>
+  </div>
+  <div class="pair">
+    <div class="sheet"><h2>When it says 20%, is it 20%?</h2><p class="dim">Loans in 10 equal groups, safest to riskiest. On the line means exactly right.</p><div class="chart" id="cal"></div>
+      <details><summary>See the numbers</summary><table style="max-width:320px"><thead><tr><th class="r">Model said</th><th class="r">Really failed</th></tr></thead><tbody id="caltable"></tbody></table></details></div>
+    <div class="sheet"><h2>Where it is unfair</h2><p class="dim">Of people who did repay, the share the model would have approved.</p><ul class="rows" id="fair"></ul><p class="note" id="fairline"></p></div>
+  </div>
+  <div class="sheet"><h2>What it cannot know</h2><div class="three">
+    <div><h3>Interest rates</h3><p class="dim">The data has none, so the $12 and $60 are assumptions. Test others on the Strategy page.</p></div>
+    <div><h3>People who were refused</h3><p class="dim">Only approved loans are in the data. Nobody knows if the others would have repaid.</p></div>
+    <div><h3>Today’s economy</h3><p class="dim">It learned from loans up to 2013. A real lender would retrain it and keep checking it.</p></div></div>
+    <p class="note dim">Data: Lending Club loans, 2007 to 2018, from <a href="https://zenodo.org/records/11295916" style="color:inherit">Zenodo</a> (CC BY 4.0).</p></div>
+</main>
+<script src="common.js"></script>
+<script>
+fetch("report.json").then(x => x.json()).then(r => {
+  const n = r.test_loans, sum = a => a.reduce((x, y) => x + y, 0), m = modelAt(r, 1 / 6), s = scoreRule(r, 12, 60), model = profit(m.good, m.bad, n, 12, 60), rule = profit(s.good, s.bad, n, 12, 60);
+  roll($("big"), 100 * (model / rule - 1), v => Math.round(v));
+  $("say").textContent = `Trained on ${r.train_loans.toLocaleString("en-US")} loans up to 2013. Tested on ${n.toLocaleString("en-US")} loans from 2015 that it never saw.`;
+  $("money").replaceChildren(row("This model", 1, signed(model, 2), true), row(`Score ${s.score} or above`, rule / model, signed(rule, 2)), row("Approve everyone", 0, signed(profit(sum(r.good), sum(r.bad), n, 12, 60), 2)));
+  $("auc").replaceChildren(...Object.entries(r.auc).sort((a, b) => b[1] - a[1]).map(([k, v]) => row(k, (v - .5) / .2, v.toFixed(3), k.startsWith("Log"))));
+  const a = r.same_approvals, top = Math.max(a.rule, a.model); $("same").replaceChildren(row("This model", a.model / top, a.model + "%", true), row(`Score ${s.score} or above`, a.rule / top, a.rule + "%"));
+  $("sameline").textContent = `That is ${Math.round(100 * (1 - a.model / a.rule))}% fewer failed loans without turning away more people.`;
+  $("fair").replaceChildren(...r.fairness.map(f => row(f.group, f.good_approved / 100, f.good_approved.toFixed(0) + "%", true)));
+  $("fairline").textContent = `Good borrowers on the lowest incomes are approved far less often than those on the highest (${r.fairness[0].good_approved.toFixed(0)}% against ${r.fairness[3].good_approved.toFixed(0)}%). A real lender would need to look into this before using it.`;
+  const max = Math.ceil(Math.max(...r.calibration.flat()) / 10) * 10, W = Math.max(280, $("cal").clientWidth), H = 320, L = 44, B = 44, x = v => L + (W - L - 12) * v / max, y = v => 12 + (H - 12 - B) * (1 - v / max), ticks = Array.from({ length: max / 10 + 1 }, (_, i) => i * 10);
+  $("cal").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Predicted against actual failure rate for 10 groups">` + ticks.map(t => `<line x1="${L}" x2="${W - 12}" y1="${y(t)}" y2="${y(t)}" stroke="${t ? "#eceee9" : "#8b958f"}"/><text x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${t}%</text><text x="${x(t)}" y="${H - 22}" text-anchor="middle">${t}%</text>`).join("") +
+    `<line x1="${x(0)}" y1="${y(0)}" x2="${x(max)}" y2="${y(max)}" stroke="#59645e" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${(L + W) / 2}" y="${H - 3}" text-anchor="middle">Model said</text><text x="${L + 8}" y="28">Really failed</text>` +
+    r.calibration.map(([p, q]) => `<circle cx="${x(p)}" cy="${y(q)}" r="6.5" fill="#17694a" stroke="#fff" stroke-width="2"><title>Model said ${p}%, really ${q}%</title></circle>`).join("") + "</svg>";
+  $("caltable").replaceChildren(...r.calibration.map(c => { const tr = el("tr"); c.forEach(v => tr.append(el("td", v.toFixed(1) + "%", "r"))); return tr; }));
+}).catch(() => $("say").textContent = "The results could not be loaded. Reload the page.");
+</script>
+</body>
+</html>
